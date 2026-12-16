@@ -1,0 +1,9 @@
+# Solo lo necesario para desplegar las funciones. `supabase init` puede completar el resto.
+project_id = "propi"
+
+[functions.crear-propina]
+verify_jwt = true
+
+[functions.wompi-webhook]
+# Wompi no envía token de Supabase: la seguridad es la firma del evento.
+verify_jwt = false
