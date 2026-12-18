@@ -6,11 +6,13 @@ import {
   PlusJakartaSans_800ExtraBold,
   useFonts,
 } from '@expo-google-fonts/plus-jakarta-sans';
-import { Stack } from 'expo-router';
+import * as Notifications from 'expo-notifications';
+import { router, Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { AuthProvider, useAuth } from '../lib/auth';
+import '../lib/shiftTask'; // registra la tarea de ubicación en segundo plano al arrancar
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -27,6 +29,19 @@ function RootStack() {
   const ready = fontsLoaded && !loading && (!session || profile !== null);
   useEffect(() => {
     if (ready) SplashScreen.hideAsync().catch(() => {});
+  }, [ready]);
+
+  // Tocar una notificación abre la pantalla que indica (p. ej. el inicio del mesero)
+  useEffect(() => {
+    if (!ready) return;
+    const open = (n: Notifications.Notification | undefined) => {
+      const url = n?.request.content.data?.url;
+      if (typeof url === 'string' && url.startsWith('/')) router.push(url as never);
+    };
+    const last = Notifications.getLastNotificationResponse();
+    if (last) open(last.notification);
+    const sub = Notifications.addNotificationResponseReceivedListener((r) => open(r.notification));
+    return () => sub.remove();
   }, [ready]);
   if (!ready) return null;
 

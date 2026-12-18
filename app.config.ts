@@ -35,8 +35,16 @@ const config: ExpoConfig = {
       {
         locationWhenInUsePermission:
           'Propi usa tu ubicación para mostrarte los meseros cercanos y, si eres mesero, para mostrarte en el mapa solo mientras estás en turno dentro de tu restaurante.',
+        locationAlwaysAndWhenInUsePermission:
+          'Si eres mesero, Propi usa tu ubicación mientras estás en turno (aunque bloquees el celular) para mostrarte en el mapa solo dentro de tu restaurante. Al salir de turno o del restaurante deja de usarla.',
+        locationAlwaysPermission:
+          'Si eres mesero, Propi usa tu ubicación mientras estás en turno para mostrarte en el mapa solo dentro de tu restaurante.',
+        isIosBackgroundLocationEnabled: true,
+        isAndroidBackgroundLocationEnabled: true,
+        isAndroidForegroundServiceEnabled: true,
       },
     ],
+    ['expo-notifications', { color: '#0B7A4B', defaultChannel: 'propinas' }],
     ['expo-camera', { cameraPermission: 'Propi usa la cámara para escanear el código QR de tu mesero.' }],
     [
       'react-native-maps',
@@ -47,6 +55,8 @@ const config: ExpoConfig = {
     ],
   ],
   experiments: { typedRoutes: true },
+  // `npx eas-cli init` te da este id; ponlo en .env como EAS_PROJECT_ID (lo necesitan las notificaciones push)
+  extra: { eas: { projectId: process.env.EAS_PROJECT_ID } },
 };
 
 export default config;

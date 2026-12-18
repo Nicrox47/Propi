@@ -2,6 +2,8 @@ import type { Session } from '@supabase/supabase-js';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { registerForPush, unregisterPush } from './push';
+import { stopBackgroundShift } from './shiftTask';
 import { supabase, type Profile, type Role } from './supabase';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -47,6 +49,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => sub.subscription.unsubscribe();
   }, [loadProfile]);
 
+  // Con sesión iniciada, este celular queda listo para recibir notificaciones
+  const userId = session?.user.id;
+  useEffect(() => {
+    if (userId) registerForPush();
+  }, [userId]);
+
   const value = useMemo<AuthState>(
     () => ({
       loading,
@@ -88,6 +96,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       },
 
       signOut: async () => {
+        // Si era mesero en turno, deja de compartir ubicación antes de salir
+        await stopBackgroundShift();
+        await supabase.rpc('end_my_shift').then(
+          () => {},
+          () => {},
+        );
+        await unregisterPush().catch(() => {});
         await supabase.auth.signOut();
       },
     }),

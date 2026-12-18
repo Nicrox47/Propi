@@ -11,6 +11,7 @@ import { colors, font } from '../../lib/theme';
 import { useShift } from '../../lib/useShift';
 
 type Balance = { available_cents: number; today_cents: number; today_count: number; week_cents: number };
+type Withdrawal = { id: string; amount_cents: number; status: 'solicitado' | 'pagado' | 'rechazado'; created_at: string; processed_at: string | null; note: string | null };
 type MyWaiter = { id: string; handle: string; restaurant_id: string | null; payout_method: string | null; payout_account: string | null };
 
 export default function InicioMesero() {
@@ -22,15 +23,18 @@ export default function InicioMesero() {
   const [tips, setTips] = useState<Tip[]>([]);
   const [rating, setRating] = useState<{ avg: number; n: number } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [withdrawals, setWithdrawals] = useState<Withdrawal[]>([]);
   const shift = useShift();
 
   const load = useCallback(async () => {
-    const [{ data: w }, { data: b }, { data: t }, { data: pub }] = await Promise.all([
+    const [{ data: w }, { data: b }, { data: t }, { data: pub }, { data: wd }] = await Promise.all([
       supabase.from('waiters').select('id, handle, restaurant_id, payout_method, payout_account, restaurants(name)').eq('id', uid).maybeSingle(),
       supabase.rpc('my_balance').maybeSingle(),
       supabase.from('tips').select('*').eq('waiter_id', uid).eq('status', 'aprobada').order('paid_at', { ascending: false }).limit(15),
       supabase.from('waiter_public').select('avg_rating, reviews_count').eq('id', uid).maybeSingle(),
+      supabase.from('withdrawals').select('id, amount_cents, status, created_at, processed_at, note').eq('waiter_id', uid).order('created_at', { ascending: false }).limit(5),
     ]);
+    setWithdrawals((wd as Withdrawal[] | null) ?? []);
     setMe((w as MyWaiter | null) ?? null);
     const rest = (w as { restaurants?: { name: string } | null } | null)?.restaurants;
     setRestaurant(rest?.name ?? '');
@@ -52,6 +56,7 @@ export default function InicioMesero() {
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'tips', filter: `waiter_id=eq.${uid}` }, (p) => {
         if ((p.new as Tip).status === 'aprobada') load();
       })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'withdrawals', filter: `waiter_id=eq.${uid}` }, () => load())
       .subscribe();
     return () => {
       supabase.removeChannel(ch);
@@ -68,7 +73,10 @@ export default function InicioMesero() {
     const options = ['Editar perfil y pagos', 'Cambiar a modo cliente', 'Cerrar sesión', 'Cancelar'];
     const act = (i: number) => {
       if (i === 0) router.push('/configurar');
-      if (i === 1) setRole('cliente').catch(() => {});
+      if (i === 1) {
+        // Al pasar a modo cliente, el turno se apaga (nadie te ve en el mapa)
+        (shift.onShift ? shift.toggle() : Promise.resolve()).then(() => setRole('cliente').catch(() => {}));
+      }
       if (i === 2) signOut();
     };
     if (Platform.OS === 'ios') ActionSheetIOS.showActionSheetWithOptions({ options, cancelButtonIndex: 3, destructiveButtonIndex: 2 }, act);
@@ -83,7 +91,7 @@ export default function InicioMesero() {
 
   const withdraw = () => {
     const amount = balance?.available_cents ?? 0;
-    if (amount <= 0) return Alert.alert('Sin saldo', 'Todavía no tienes propinas para retirar.');
+    if (amount < 1_000_000) return Alert.alert('Aún no', `El retiro mínimo es $10.000. Tienes ${money(amount)} disponibles.`);
     if (!me?.payout_account) {
       return Alert.alert('Falta tu cuenta', 'Agrega tu Nequi, Daviplata o cuenta bancaria para recibir el dinero.', [
         { text: 'Agregar', onPress: () => router.push('/configurar') },
@@ -98,7 +106,7 @@ export default function InicioMesero() {
           const { error } = await supabase.rpc('request_withdrawal', { p_amount_cents: amount });
           if (error) Alert.alert('No se pudo', error.message);
           else {
-            Alert.alert('¡Listo!', 'Tu retiro quedó en proceso.');
+            Alert.alert('¡Listo!', 'Tu retiro quedó en proceso. Te avisamos con una notificación cuando el dinero salga.');
             load();
           }
         },
@@ -143,7 +151,9 @@ export default function InicioMesero() {
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={[s.shiftTitle, { color: shift.onShift ? colors.greenDark : colors.ink }]}>{shift.onShift ? 'Estás en turno' : 'Fuera de turno'}</Text>
             <T v="small" style={{ color: shift.onShift ? colors.greenDark : colors.muted }}>
-              {shift.onShift ? `Te ven en el mapa en ${restaurant || 'tu restaurante'}` : 'Nadie ve tu ubicación. Tu QR sigue funcionando.'}
+              {shift.onShift
+                ? `Te ven en el mapa en ${restaurant || 'tu restaurante'}${shift.background ? ', aunque bloquees el celular' : ' mientras la app esté abierta'}`
+                : 'Nadie ve tu ubicación. Tu QR sigue funcionando.'}
             </T>
           </View>
           <View style={[s.track, { backgroundColor: shift.onShift ? colors.green : colors.disabled }]}>
@@ -168,6 +178,26 @@ export default function InicioMesero() {
           </Text>
           <Button kind="mint" title="Retirar a mi cuenta" onPress={withdraw} style={{ height: 48 }} />
         </View>
+
+        {/* Retiros recientes */}
+        {withdrawals.length > 0 && (
+          <View style={{ gap: 8 }}>
+            <T v="h3">Tus retiros</T>
+            {withdrawals.map((wd) => {
+              const label = wd.status === 'solicitado' ? 'En proceso' : wd.status === 'pagado' ? 'Enviado' : 'Devuelto a tu saldo';
+              const tone = wd.status === 'solicitado' ? colors.muted : wd.status === 'pagado' ? colors.green : colors.danger;
+              return (
+                <View key={wd.id} style={s.tipRow}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <T style={{ fontFamily: font.bold, fontSize: 14 }}>{money(wd.amount_cents)}</T>
+                    <T v="small">{timeAgo(wd.processed_at ?? wd.created_at)}{wd.note ? ` · ${wd.note}` : ''}</T>
+                  </View>
+                  <T style={{ fontFamily: font.bold, fontSize: 13, color: tone }}>{label}</T>
+                </View>
+              );
+            })}
+          </View>
+        )}
 
         {/* QR */}
         <Pressable

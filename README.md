@@ -25,12 +25,15 @@ App móvil (Android y iPhone) donde los clientes encuentran a su mesero, lo cali
 **Mesero**
 1. Crea su perfil, elige su restaurante y dice a dónde le llega la plata (Nequi, Daviplata o banco).
 2. Activa "En turno" para aparecer en el mapa.
-3. Ve sus propinas al instante, su saldo y su QR personal (`propi.app/m/<id>`), y puede pedir un retiro.
+3. Recibe una **notificación** cada vez que le llega una propina ("¡Recibiste $10.000! 🎉").
+4. Ve su saldo y su QR personal (`propi.app/m/<id>`), pide retiros y ve su estado en tiempo real.
 
 **Privacidad de ubicación (regla del servidor, no solo de la app)**
 - El mesero solo aparece en el mapa si está **en turno** y **dentro del radio de su restaurante**: 120 m por defecto, ajustable por restaurante.
 - Si sale del restaurante, el servidor lo saca del mapa automáticamente.
 - Al salir de turno, su ubicación se **borra**. Nunca se guarda un historial de dónde estuvo.
+- Con permiso de ubicación "Siempre", sigue en el mapa **aunque bloquee el celular**. En Android verá una notificación fija "Propi · En turno" y en iOS el indicador azul de ubicación. Sin ese permiso, solo aparece mientras tiene la app abierta.
+- Si el celular pierde señal, sale del mapa a los 10 minutos y su ubicación se borra a los 15.
 
 ---
 
@@ -54,12 +57,22 @@ src/components/ui.tsx       Botones, avatar, estrellas, íconos
 supabase/migrations/        Base de datos + reglas de seguridad
 supabase/functions/
   crear-propina/            Crea la propina y firma el pago de Wompi
-  wompi-webhook/            Recibe la confirmación de Wompi (fuente de verdad)
+  wompi-webhook/            Recibe la confirmación de Wompi y avisa al mesero
+  admin-retiros/            Lista, exporta y marca los retiros (solo administrador)
+scripts/
+  configurar.sh             Deja listo el servidor con un solo comando
+  retiros.sh                Ver, exportar y pagar retiros
 ```
 
 ---
 
 ## Puesta en marcha (paso a paso)
+
+> **Atajo:** después de crear tus cuentas (pasos 1.1, 2.1 y 2.2), corre
+> ```bash
+> bash scripts/configurar.sh
+> ```
+> Hace por ti los pasos 1.2, 1.3, 2.3, 2.4 y la llave de administración, y al final te dice qué falta hacer a mano en cada página web.
 
 ### 1. Supabase (base de datos y usuarios)
 1. Crea una cuenta y un proyecto en https://supabase.com. Elige la región más cercana (São Paulo).
@@ -103,6 +116,19 @@ supabase/functions/
 
 > En modo pruebas, Wompi tiene tarjetas y números de Nequi de prueba que aprueban o rechazan el pago. Con eso pruebas todo el flujo sin mover plata real.
 
+### 2b. Notificaciones push
+1. Crea una cuenta gratis en https://expo.dev y ejecuta:
+   ```bash
+   npx eas-cli@latest init
+   ```
+   Copia el *project ID* que te muestra en `.env`, como `EAS_PROJECT_ID`.
+2. **Android:** Expo necesita una cuenta de Firebase para enviar notificaciones (es gratis). Crea un proyecto en Firebase, descarga la llave de servicio ("FCM V1") y súbela con:
+   ```bash
+   npx eas-cli@latest credentials
+   ```
+   Ahí eliges Android → Push Notifications.
+3. **iOS:** EAS crea la llave de notificaciones automáticamente la primera vez que compilas para iPhone con tu cuenta de Apple Developer.
+
 ### 3. Google Maps (mapa satelital)
 En Google Cloud Console activa **Maps SDK for Android** y **Maps SDK for iOS**, crea una llave para cada uno y ponlas en `.env`.
 
@@ -133,6 +159,33 @@ npx expo start --dev-client
   npx eas-cli@latest submit --platform all
   ```
 - Las tiendas exigen una **política de privacidad** pública. Debe explicar el uso de la ubicación del mesero tal como funciona aquí: solo en turno, solo dentro del restaurante y sin historial.
+- **Ubicación en segundo plano:** Google Play pide llenar una declaración y subir un video corto que muestre por qué la app usa la ubicación con el celular bloqueado. El video debe mostrar al mesero activando "En turno" y la notificación fija. Apple revisa que el texto del permiso explique el uso real; el de esta app ya lo hace.
+
+---
+
+## Retiros de los meseros (cómo pagarlos)
+El mesero pide el retiro desde la app (mínimo $10.000). Queda guardado con la cuenta Nequi, Daviplata o bancaria que tenía en ese momento, y el saldo se descuenta al instante.
+
+Tú lo procesas así:
+1. Mira los pendientes:
+   ```bash
+   bash scripts/retiros.sh
+   ```
+2. Descarga el archivo para pagarlos todos juntos:
+   ```bash
+   bash scripts/retiros.sh csv
+   ```
+   Con `retiros.csv` haces el pago masivo desde tu banco o tu cuenta empresarial de Nequi.
+3. Márcalos como pagados. Al mesero le llega la notificación "¡Tu retiro fue enviado!":
+   ```bash
+   bash scripts/retiros.sh pagar ID1 ID2
+   ```
+4. Si una cuenta está mal, recházalo. El dinero vuelve a su saldo y le llega el motivo:
+   ```bash
+   bash scripts/retiros.sh rechazar ID "El número de Nequi no existe"
+   ```
+
+**Hacerlo 100 % automático:** Wompi ofrece pagos a terceros, pero no pude leer su documentación desde aquí para confirmar cómo funciona. Cuando Wompi te habilite ese servicio y te dé su documentación, el único cambio es que `admin-retiros` llame a esa API en el paso 3, en lugar de que tú hagas el pago a mano.
 
 ---
 
@@ -150,15 +203,28 @@ npx expo start --dev-client
   - que un mesero no puede marcarse a sí mismo como "verificado".
 - La firma de integridad de Wompi coincide con el ejemplo de su documentación.
 
-**Falta probar con cuentas reales:** el inicio de sesión con Google, un pago completo en el sandbox de Wompi con su webhook, y la app en un celular físico.
+- **v2:**
+  - La migración corrió encima de la inicial.
+  - Un celular que cambia de cuenta pasa sus notificaciones a la cuenta nueva.
+  - No se puede retirar sin cuenta registrada ni menos de $10.000.
+  - El retiro guarda la cuenta que el mesero tenía al pedirlo.
+  - Un retiro rechazado devuelve el saldo.
+  - El mesero quieto 6 minutos sigue visible, sin señal 11 minutos ya no aparece y a los 15 se borra su ubicación.
+- Los permisos de Android e iOS (ubicación "Siempre", servicio en primer plano, notificaciones) quedaron bien configurados.
+- `configurar.sh` y `retiros.sh` tienen la sintaxis correcta, y el guardado de secretos se probó aparte.
+
+**Falta probar con cuentas reales:**
+- el inicio de sesión con Google;
+- un pago completo en el sandbox de Wompi con su webhook;
+- que la notificación llegue a un celular;
+- el turno con el celular bloqueado;
+- la app en un celular físico.
 
 ---
 
 ## Pendiente (próximas versiones)
-1. **Pago de los retiros al mesero.** Hoy el retiro queda registrado (tabla `withdrawals`) y el pago a su Nequi o banco se hace **a mano** desde el panel. Después se puede automatizar con un servicio de dispersión de pagos (preguntar a Wompi por esa opción).
+1. **Retiros 100 % automáticos** con la API de pagos a terceros de Wompi (ver "Retiros de los meseros").
 2. **Aspecto legal y contable.** Con este diseño, el dinero entra a la cuenta de comercio de Propi y luego se les paga a los meseros. Antes de salir con plata real, revísalo con un contador o abogado: facturación, retenciones e impuestos (DIAN), y si hace falta algún permiso por manejar dinero de terceros.
-3. **Notificaciones push** cuando llega una propina (Expo Notifications).
-4. **Ubicación en segundo plano.** Hoy el mesero aparece en el mapa mientras tiene la app abierta. Con el teléfono bloqueado desaparece a los 3 minutos, pero su QR sigue funcionando.
-5. **Verificación de identidad** de meseros (cédula y selfie). Hoy se marca "verificado" a mano desde el panel de Supabase.
-6. **Foto de perfil propia.** Hoy se usa la de Google o las iniciales.
-7. **Comisión de Propi.** Se configura con `PROPI_FEE_PERCENT`; hoy está en 0 %.
+3. **Verificación de identidad** de meseros (cédula y selfie). Hoy se marca "verificado" a mano desde el panel de Supabase.
+4. **Foto de perfil propia.** Hoy se usa la de Google o las iniciales.
+5. **Comisión de Propi.** Se configura con `PROPI_FEE_PERCENT`; hoy está en 0 %.

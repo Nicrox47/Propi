@@ -4,6 +4,7 @@
 // Configúrala en el panel de Wompi → Desarrolladores → "URL de eventos".
 // Despliégala con --no-verify-jwt (Wompi no envía token de Supabase).
 import { createClient } from 'jsr:@supabase/supabase-js@2';
+import { notifyUser, pesos } from '../_shared/push.ts';
 import { json, requireEnv, safeEqual, sha256Hex } from '../_shared/util.ts';
 
 type WompiEvent = {
@@ -54,7 +55,11 @@ Deno.serve(async (req) => {
   const admin = createClient(requireEnv('SUPABASE_URL'), requireEnv('SUPABASE_SERVICE_ROLE_KEY'));
 
   // 2. El monto cobrado debe coincidir con el que registramos
-  const { data: tip } = await admin.from('tips').select('id, amount_cents, status').eq('reference', reference).maybeSingle();
+  const { data: tip } = await admin
+    .from('tips')
+    .select('id, amount_cents, net_cents, status, waiter_id, client_id, comment')
+    .eq('reference', reference)
+    .maybeSingle();
   if (!tip) return json({ ok: true, unknown_reference: true });
   if (Number(tx.amount_in_cents) !== Number(tip.amount_cents)) {
     console.error('Monto no coincide', reference);
@@ -74,6 +79,17 @@ Deno.serve(async (req) => {
       paid_at: status === 'aprobada' ? new Date().toISOString() : null,
     })
     .eq('id', tip.id);
+
+  // 4. Avisar al mesero apenas le llega la plata
+  if (status === 'aprobada') {
+    const { data: client } = await admin.from('profiles').select('full_name').eq('id', tip.client_id).maybeSingle();
+    const who = (client?.full_name ?? '').trim().split(/\s+/)[0] || 'Un cliente';
+    await notifyUser(admin, tip.waiter_id, {
+      title: `¡Recibiste ${pesos(tip.net_cents)}! 🎉`,
+      body: tip.comment ? `${who}: “${tip.comment}”` : `${who} te dejó una propina.`,
+      data: { url: '/inicio' },
+    });
+  }
 
   return json({ ok: true });
 });

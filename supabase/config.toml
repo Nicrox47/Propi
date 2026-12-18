@@ -7,3 +7,7 @@ verify_jwt = true
 [functions.wompi-webhook]
 # Wompi no envía token de Supabase: la seguridad es la firma del evento.
 verify_jwt = false
+
+[functions.admin-retiros]
+# Protegida con ADMIN_KEY (no con sesión de usuario)
+verify_jwt = false
